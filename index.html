@@ -141,9 +141,10 @@
       if(channel&&!derived(k))channel.postMessage({changed:k});
     });
     queue=operation.catch(function(e){notice('No se ha confirmado el guardado: '+e.message);}).finally(function(){pending--;});
+    if(/^cta_ed_\d{4}$/.test(k))operation.then(function(){window.dispatchEvent(new Event('cta-widget-change'))},function(){});
     return operation;
   }
-  if(channel)channel.onmessage=function(){stale=true;notice('Los datos han cambiado en otra pestaña. Recarga CTA para verlos y seguir guardando.');};
+  if(channel)channel.onmessage=function(){stale=true;window.dispatchEvent(new Event('cta-widget-stale'));notice('Los datos han cambiado en otra pestaña. Recarga CTA para verlos y seguir guardando.');};
   window.addEventListener('beforeunload',function(e){if(pending){e.preventDefault();e.returnValue='';}});
   window.CTAStorage={
     ready:null,booting:true,getItem:getItem,setItem:function(k,v,previous){return write(String(k),String(v),previous,arguments.length>2);},
@@ -5058,6 +5059,7 @@ function handleCredentialResponse(response){
       localStorage.removeItem("cta_session");
     } else {
       entrar(email,nombre);
+      try{if(window.ctaWidgetLogin)window.ctaWidgetLogin(response.credential,email);}catch(_){}
     }
   })
   .catch(function(){
@@ -9482,6 +9484,7 @@ function cargarCambiosTurnosCompartidos(year,force){
     if(!data||data.ok===false)throw new Error((data&&data.error)||'No se pudieron cargar cambios compartidos');
     _CAMBIOS_TURNOS_COMPARTIDOS[year]={};
     (data.cambios||[]).forEach(_cacheCambioTurnoCompartido);
+    window.dispatchEvent(new Event('cta-widget-change'));
     _CAMBIOS_TURNOS_ULTIMA_CARGA[year]=Date.now();
     setTimeout(function(){
       try{
@@ -18672,6 +18675,7 @@ body:has(#login-screen[style*="display: flex"]) #bottom-nav{
 })();
 
 </script>
+<script src="/widget-cta.js?v=2"></script>
 </body>
 </html>
 
