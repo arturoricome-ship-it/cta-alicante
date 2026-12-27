@@ -87,7 +87,7 @@ async function link(renew){
   if(!renew){
    by('code').value=out.code;by('code').hidden=false;by('copy').hidden=false;
    status('Pega este código en CTA Turnos. Caduca en cinco minutos.');
-   const code=out.code;setTimeout(()=>{if(by('code').value===code)hideCode()},300000);
+   by('code').scrollIntoView({block:'nearest'});const code=out.code;setTimeout(()=>{if(by('code').value===code)hideCode()},300000);
   }else status('Conexión renovada');
  }catch(e){status(e.status===401?'Vuelve a iniciar sesión con Google y vincula de nuevo.':'No se pudo vincular. Comprueba el servicio y reintenta.')}
  finally{busy=false;push()}
@@ -96,8 +96,20 @@ function hideCode(){by('code').value='';by('code').hidden=true;by('copy').hidden
 window.ctaWidgetLogin=(credential,email)=>{
  login={credential,email:norm(email),at:Date.now()};
  const requested=waiting;waiting=false;by('google').replaceChildren();hideCode();
- if(!requested||requested===login.email)link(!requested);
+ if(requested&&requested!==login.email){status('La cuenta de Google no coincide con la de tu TRYP.');return}
+ if(requested)generate(requested);else link(true);
 };
+async function generate(email){
+ if(by('enable').disabled)return;
+ by('enable').disabled=true;
+ try{
+  status('Generando código…');
+  for(let n=0;busy&&n<140;n++)await new Promise(r=>setTimeout(r,100));
+  if(stale){status('Recarga CTA para generar el código con los últimos cambios.');return}
+  if(account()?.email!==email||busy){status('Comprueba tu cuenta y vuelve a intentarlo.');return}
+  await link(false);
+ }finally{by('enable').disabled=false}
+}
 function boot(){
  const pane=document.getElementById('ti-pane-export');if(!pane)return;
  const box=document.createElement('section');
@@ -114,10 +126,15 @@ function boot(){
   const u=account();
   if(!u){refresh();return}
   if(!confirm('¿Vincular tu calendario de '+u.email+'? Se enviarán a CTA fechas, horarios y días sin servicio, sin datos de compañeros. Si activas los tipos de día, incluye bajas médicas y otras ausencias. Se actualizarán mientras uses CTA. La conexión anterior dejará de funcionar.'))return;
-  if(login&&login.email===u.email&&Date.now()-login.at<3300000){link(false);return}
+  if(login&&login.email===u.email&&Date.now()-login.at<3300000){generate(u.email);return}
   if(!window.google?.accounts?.id){status('Vuelve a iniciar sesión en CTA con Google.');return}
   waiting=u.email;status('Confirma la misma cuenta de Google.');by('google').replaceChildren();
-  google.accounts.id.renderButton(by('google'),{theme:'outline',size:'large'});
+  try{
+   initGoogle();
+   google.accounts.id.renderButton(by('google'),{theme:'outline',size:'large',width:240});
+   by('google').scrollIntoView({block:'nearest'});
+   setTimeout(()=>{if(waiting===u.email)status('Pulsa el botón de Google. Si ya lo hiciste y no aparece el código, recarga CTA y vuelve a intentarlo.')},25000);
+  }catch(e){waiting=false;status('No se pudo abrir Google. Recarga CTA y vuelve a intentarlo.')}
  };
  by('copy').onclick=async()=>{try{await navigator.clipboard.writeText(by('code').value);status('Código copiado. Pégalo en CTA Turnos.')}catch{by('code').select()}};
  by('erase').onclick=async()=>{
