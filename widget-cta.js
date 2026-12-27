@@ -12,7 +12,7 @@ function account(){
  if(!session.ts||Date.now()-session.ts>7*86400000||!session.email||norm(session.email)!==norm(tryp.email))return null;
  return {email:norm(session.email),nomina:String(tryp.nomina||'').trim()};
 }
-function snapshot(user){
+function snapshot(user,details=false){
  const days={};
  const current=new Date().getFullYear();
  for(const yr of [current-1,current,current+1]){
@@ -30,7 +30,13 @@ function snapshot(user){
      t={...t,...cropped,tipo:cropped?.e1?'trabajado':'libre'};
     }
     const type=norm(t.tipo);
-    if(['libre','dl','descanso','vacaciones','festivo','hl','hlp','baja','permiso','rm','bp','nh','h6','excedencia','cp'].includes(type)){days[key]='off';continue}
+    if(['libre','dl','descanso','hl','hlp'].includes(type)){days[key]='libre';continue}
+    if(['vacaciones','festivo','baja','permiso','rm','bp','nh','h6','excedencia','cp'].includes(type)){
+     const times=[t.e1,t.s1];
+     const label=['vacaciones','festivo','baja'].includes(type)?type:'permiso';
+     days[key]=details?label+(times.every(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x||''))?'|'+times.map(x=>x.padStart(5,'0')).join('|'):''):'off';
+     continue;
+    }
     const parts=[t.e1,t.s1];if(t.e2||t.s2)parts.push(t.e2,t.s2);
     if(!parts.every(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x||''))||parts[0]===parts[1])continue;
     days[key]='work|'+parts.map(x=>x.padStart(5,'0')).join('|');
@@ -47,8 +53,10 @@ async function post(path,data,writer){
  return resp.json();
 }
 let last='',busy=false,dirty=false,stale=false,login=null,waiting=false;
+function detailed(u){return localStorage.getItem('widget.details.'+u.email)==='yes'}
 function refresh(){
  const u=account(),c=config(),on=!!(u&&u.email===c.email&&c.writer);
+ by('details').checked=!!u&&detailed(u);
  by('erase').hidden=!on;by('enable').textContent=on?'Generar otro código':'Vincular widget';
  if(!u)status('Importa primero tu TRYP personal con esta cuenta.');
  else if(!on)status('Sin vincular');
@@ -60,7 +68,7 @@ async function push(){
  try{
   const c=config(),u=account();
   if(!u||c.email!==u.email||!c.writer)return;
-  const days=snapshot(u),s=JSON.stringify(days);if(s===last)return;
+  const days=snapshot(u,detailed(u)),s=JSON.stringify(days);if(s===last)return;
   await post('push',{days},c.writer);last=s;status('Sincronizado · '+new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}));
  }catch(e){status(e.status===401?'Vuelve a entrar con Google para recuperar la conexión.':'Cambio pendiente. Se volverá a intentar automáticamente.')}
  finally{busy=false;if(dirty){dirty=false;setTimeout(push,300)}}
@@ -71,7 +79,7 @@ async function link(renew){
  if(renew&&(!c.writer||c.email!==u.email))return;
  busy=true;
  try{
-  const days=snapshot(u);
+  const days=snapshot(u,detailed(u));
   if(!renew&&!Object.keys(days).length){status('Importa tu TRYP antes de vincular.');return}
   const out=await post('enable',{credential:login.credential,email:u.email,days,renew},renew?c.writer:null);
   localStorage.setItem(configKey,JSON.stringify({email:u.email,writer:out.writer}));
@@ -94,13 +102,18 @@ function boot(){
  const pane=document.getElementById('ti-pane-export');if(!pane)return;
  const box=document.createElement('section');
  box.style.cssText='background:#182744;padding:14px;border-radius:16px;margin:12px 0;color:#e5f0ff;line-height:1.5;font-size:13px';
- box.innerHTML='<b>CTA Turnos · Android</b><p id="widget-state" role="status">Sin vincular</p><button id="widget-enable">Vincular widget</button> <button id="widget-erase" hidden>Desactivar y borrar</button><div id="widget-google"></div><input id="widget-code" style="width:95%;padding:8px;font-size:18px" readonly hidden aria-label="Código temporal"><button id="widget-copy" hidden>Copiar código</button>';
+ box.innerHTML='<b>CTA Turnos · Android</b><label style="display:block;margin:10px 0"><input type="checkbox" id="widget-details"> Mostrar tipos de día en el widget</label><small>Al activarlo, también se envían a CTA las vacaciones, bajas médicas, festivos y permisos con sus horarios y se muestran en la pantalla de inicio. Las HL completas aparecen como día libre. Puedes desactivarlo aquí.</small><p id="widget-state" role="status">Sin vincular</p><button id="widget-enable">Vincular widget</button> <button id="widget-erase" hidden>Desactivar y borrar</button><div id="widget-google"></div><input id="widget-code" style="width:95%;padding:8px;font-size:18px" readonly hidden aria-label="Código temporal"><button id="widget-copy" hidden>Copiar código</button>';
  for(const b of box.querySelectorAll('button')){b.type='button';b.style.cssText='border:0;border-radius:14px;padding:12px;margin:5px 0;background:#82efcc;color:#10233c;font-weight:bold'}
  pane.prepend(box);
+ by('details').onchange=()=>{
+  const u=account();if(!u){refresh();return}
+  localStorage.setItem('widget.details.'+u.email,by('details').checked?'yes':'no');
+  last='';status('Preferencia guardada.');push();
+ };
  by('enable').onclick=()=>{
   const u=account();
   if(!u){refresh();return}
-  if(!confirm('¿Vincular tu calendario de '+u.email+'? Se enviarán a CTA fechas, horarios y días sin servicio, sin motivos ni datos de compañeros. Se actualizarán mientras uses CTA. La conexión anterior dejará de funcionar.'))return;
+  if(!confirm('¿Vincular tu calendario de '+u.email+'? Se enviarán a CTA fechas, horarios y días sin servicio, sin datos de compañeros. Si activas los tipos de día, incluye bajas médicas y otras ausencias. Se actualizarán mientras uses CTA. La conexión anterior dejará de funcionar.'))return;
   if(login&&login.email===u.email&&Date.now()-login.at<3300000){link(false);return}
   if(!window.google?.accounts?.id){status('Vuelve a iniciar sesión en CTA con Google.');return}
   waiting=u.email;status('Confirma la misma cuenta de Google.');by('google').replaceChildren();
