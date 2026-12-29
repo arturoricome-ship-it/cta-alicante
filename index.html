@@ -4312,6 +4312,9 @@ var LIVE_PROFILE_KEY='cta_live_profile_v1';
 var liveProfile='rampa';
 try{if(localStorage.getItem(LIVE_PROFILE_KEY)==='pax')liveProfile='pax';}catch(e){}
 var livePaxData={lle:[],sal:[]},livePaxPromise=null,livePaxLoadedAt=0,livePaxDay='',livePaxStale=false,livePaxError=false;
+var livePaxLastAttempt=0;
+var LIVE_PAX_TL_KEY='cta_live_pax_timeline_v1';
+var livePaxTimelineData={lle:[],sal:[]},livePaxTimelineDay='';
 var liveRampaText='';
 function liveProfileData(){return liveProfile==='pax'?livePaxData:liveData;}
 function syncLiveProfile(){
@@ -4327,7 +4330,7 @@ function syncLiveProfile(){
 }
 function clearPaxIfNewDay(){
   var hoy=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  if(livePaxDay!==hoy){livePaxDay=hoy;livePaxData={lle:[],sal:[]};livePaxLoadedAt=0;livePaxError=false;livePaxStale=false;}
+  if(livePaxDay!==hoy){livePaxDay=hoy;livePaxData={lle:[],sal:[]};livePaxLoadedAt=0;livePaxLastAttempt=0;livePaxError=false;livePaxStale=false;}
 }
 function setLiveProfile(p){
   if(p!=='rampa'&&p!=='pax')return;
@@ -4338,6 +4341,7 @@ function setLiveProfile(p){
     if(!livePaxLoadedAt||Date.now()-livePaxLoadedAt>=180000||livePaxError||livePaxStale){loadLivePax();}
     else{renderLive();}
   }else{syncLiveProfile();renderLive();if(!liveLoaded)loadLive();}
+  _tlRefrescarPerfilAbierto(p);
 }
 var liveTimelineData={sal:[],lle:[]}; // memoria del día: conserva vuelos ya pasados para Vista por horas
 var liveLastServerEmpty=false;
@@ -4435,6 +4439,35 @@ function _liveFusionarTimeline(nuevasLle,nuevasSal){
   liveTimelineData.lle=_liveFusionarLista(liveTimelineData.lle,nuevasLle,'llegadas');
   liveTimelineData.sal=_liveFusionarLista(liveTimelineData.sal,nuevasSal,'salidas');
   _liveGuardarTimelineCache();
+}
+// Historial de PAX independiente del histórico de Rampa y de Mi jornada.
+function _liveGuardarPaxTimeline(){
+  try{localStorage.setItem(LIVE_PAX_TL_KEY,JSON.stringify({baseDate:livePaxTimelineDay,lle:livePaxTimelineData.lle,sal:livePaxTimelineData.sal}));}catch(e){}
+}
+function _livePaxTimelineDelDia(){
+  clearPaxIfNewDay();
+  if(livePaxTimelineDay===livePaxDay)return livePaxTimelineData;
+  var obj=null;
+  try{obj=JSON.parse(localStorage.getItem(LIVE_PAX_TL_KEY)||'null');}catch(e){}
+  if(livePaxTimelineDay)obj={baseDate:livePaxTimelineDay,lle:livePaxTimelineData.lle,sal:livePaxTimelineData.sal};
+  livePaxTimelineDay=livePaxDay;
+  livePaxTimelineData={lle:[],sal:[]};
+  if(obj&&Array.isArray(obj.lle)&&Array.isArray(obj.sal)){
+    var salto=_liveDiasEntreClaves(obj.baseDate,livePaxDay);
+    if(salto===0)livePaxTimelineData={lle:_liveOrdenarVuelos(obj.lle),sal:_liveOrdenarVuelos(obj.sal)};
+    else if(salto===1){
+      function trasladar(arr){return _liveOrdenarVuelos(arr.filter(function(v){return !!v.esManana;}).map(function(v){return Object.assign({},v,{esManana:false});}));}
+      livePaxTimelineData={lle:trasladar(obj.lle),sal:trasladar(obj.sal)};
+    }
+  }
+  _liveGuardarPaxTimeline();
+  return livePaxTimelineData;
+}
+function _liveFusionarPaxTimeline(lle,sal){
+  var datos=_livePaxTimelineDelDia();
+  datos.lle=_liveFusionarLista(datos.lle,lle,'llegadas');
+  datos.sal=_liveFusionarLista(datos.sal,sal,'salidas');
+  _liveGuardarPaxTimeline();
 }
 function _liveEnsureFresh(maxAgeMs){
   maxAgeMs=typeof maxAgeMs==='number'?maxAgeMs:90000;
@@ -4810,6 +4843,7 @@ function loadLivePax(){
   clearPaxIfNewDay();
   if(livePaxPromise)return livePaxPromise;
   livePaxError=false;
+  livePaxLastAttempt=Date.now();
   var day=livePaxDay;
   function read(tipo){
     return fetch(RAILWAY+'/vuelos-pax?tipo='+tipo,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('Pax HTTP '+r.status);return r.json();}).then(function(res){
@@ -4824,8 +4858,10 @@ function loadLivePax(){
     var at=Math.min(a.at,b.at);
     if(!at||new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at))!==day)throw new Error('Datos Pax de otro día');
     livePaxData={lle:a.data,sal:b.data};livePaxLoadedAt=at;livePaxStale=a.stale||b.stale;
+    _liveFusionarPaxTimeline(a.data,b.data);
   }).catch(function(err){livePaxError=true;console.warn('No se pudieron actualizar los vuelos Pax:',err);}).finally(function(){
     livePaxPromise=null;if(liveProfile==='pax')renderLive();
+    _tlRefrescarPerfilAbierto('pax');
   });
   if(liveProfile==='pax')renderLive();
   return livePaxPromise;
@@ -4868,7 +4904,7 @@ function loadLive(options){
       liveRampaText='Actualizado: '+pad(hNow.getHours())+':'+pad(hNow.getMinutes());
       if(horaEl&&liveProfile==='rampa')horaEl.textContent=liveRampaText;
       renderLive();
-      if(window._grupoVistaHoras)refrescarCompanerosPanel(window._grupoOffsetDias||0,false);
+      _tlRefrescarPerfilAbierto('rampa');
       if(typeof window.renderOperativa==='function'){
         setTimeout(window.renderOperativa,50);
         setTimeout(window.renderOperativa,500);
@@ -10388,7 +10424,7 @@ var _CIUDADES_PREF={'Londres':'LGW'};
 // nombre "canónico" guardado en CIUDADES (sin acento, en inglés, erratas
 // conocidas...). Esto solo afecta a cómo se reconoce el código de origen
 // aquí; CIUDADES sigue mostrando siempre "Tánger" en el resto de la app.
-var _CIUDADES_ALIAS={'Tanger':'TNG','Targer':'TNG','Tangier':'TNG','Tenerife':'TFN'};
+var _CIUDADES_ALIAS={'Tanger':'TNG','Targer':'TNG','Tangier':'TNG','Tenerife':'TFN','Dublin':'DUB'};
 var _CIUDADES_INVERSO=(function(){
   var map={};
   Object.keys(CIUDADES).forEach(function(code){
@@ -10423,8 +10459,32 @@ function _tlOrigenCorto(origenStr){
 // /refresh + recarga). Aquí reproducimos exactamente eso, pero en automático
 // y limitado a 1 vez por minuto para no machacar el backend.
 var _tlUltimoForzadoManana=0;
+// La vista por horas sigue el selector Rampa / Pax de Vuelos en directo.
+// No se mezclan las compañías ni se cambia la fuente de Operativa.
+function _tlFuenteVuelos(){
+  if(liveProfile==='pax')return _livePaxTimelineDelDia();
+  _liveAsegurarDiaCache();
+  return liveTimelineData;
+}
+function _tlCargarPerfil(){
+  if(liveProfile!=='pax')return _liveEnsureFresh(90000);
+  clearPaxIfNewDay();
+  if(livePaxPromise)return livePaxPromise;
+  // Limitación por intento, no solo por antigüedad de respuesta: evita bucles
+  // si el servidor sirve una caché antigua o falla al repintar el timeline.
+  if(!livePaxLastAttempt||Date.now()-livePaxLastAttempt>=180000)return loadLivePax();
+  return Promise.resolve(livePaxData);
+}
+function _tlRefrescarPerfilAbierto(perfil){
+  if(liveProfile!==perfil||!window._grupoVistaHoras)return;
+  var panel=document.getElementById('calc-panel'),tl=document.getElementById('grupo-timeline');
+  if(panel&&tl&&panel.classList.contains('show')&&tl.classList.contains('open'))refrescarCompanerosPanel(window._grupoOffsetDias||0,false);
+}
 function _tlAsegurarDatosManana(){
-  var fuente=(typeof liveTimelineData!=='undefined'&&liveTimelineData)?liveTimelineData:liveData;
+  // El endpoint Pax se consulta periódicamente desde _tlCargarPerfil.
+  // El refresco forzado de Rampa no debe dispararse desde Pax.
+  if(liveProfile==='pax')return;
+  var fuente=_tlFuenteVuelos();
   if(!fuente)return;
   var hayManana=(fuente.lle||[]).concat(fuente.sal||[]).some(function(v){return!!v.esManana;});
   if(hayManana)return;
@@ -10438,8 +10498,7 @@ function _tlAsegurarDatosManana(){
 }
 
 function _tlLlegadasDelDia(offsetDias){
-  _liveAsegurarDiaCache();
-  var fuente=(typeof liveTimelineData!=='undefined'&&liveTimelineData)?liveTimelineData:liveData;
+  var fuente=_tlFuenteVuelos();
   if(!fuente||!fuente.lle)return[];
   var quiereManana=offsetDias===1; // mañana solo tiene datos si el backend ya los incluye con esManana=true (no hay umbral de hora fijo aquí)
   var propios=fuente.lle
@@ -10479,8 +10538,7 @@ function _tlLlegadasDelDia(offsetDias){
 // rojo, con un bloque que arranca 45 min antes de la hora de salida (real
 // si la hay, programada si no) y termina justo en la hora de salida.
 function _tlSalidasTempranasDelDia(offsetDias){
-  _liveAsegurarDiaCache();
-  var fuente=(typeof liveTimelineData!=='undefined'&&liveTimelineData)?liveTimelineData:liveData;
+  var fuente=_tlFuenteVuelos();
   if(!fuente||!fuente.sal)return[];
   var quiereManana=offsetDias===1;
   return fuente.sal
@@ -10591,7 +10649,7 @@ function renderCompanerosTimeline(offsetDias,toggleIfOpen){
   var nowMin=(function(){var n=new Date();return n.getHours()*60+n.getMinutes();})();
   var CELL=32,GRID_W=CELL*48;
   var nameColW=(function(){
-    var nombres=['Llegadas','Tú'].concat(coinciden.map(function(c){return c.nombre||'';}));
+    var nombres=['Llegadas · '+(liveProfile==='pax'?'PAX':'Rampa'),'Tú'].concat(coinciden.map(function(c){return c.nombre||'';}));
     var max=0;
     try{
       var canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
@@ -10621,7 +10679,7 @@ function renderCompanerosTimeline(offsetDias,toggleIfOpen){
     if(offsetDias===0||offsetDias===1){
       // Carga real desde aquí: no hace falta abrir antes "Vuelos en directo".
       // Mientras llega la respuesta, se pinta inmediatamente la memoria local del día.
-      if(typeof _liveEnsureFresh==='function')_liveEnsureFresh(90000);
+      _tlCargarPerfil();
       var combinado=_tlLlegadasDelDia(offsetDias).concat(_tlSalidasTempranasDelDia(offsetDias));
       llegadasConPista=_tlAsignarPistasVuelos(combinado);
       if(offsetDias===1&&typeof _tlAsegurarDatosManana==='function'){
@@ -10658,7 +10716,7 @@ function renderCompanerosTimeline(offsetDias,toggleIfOpen){
     console.error('Error pintando el carril de llegadas (no debería bloquear el resto):',_eVuelos);
   }
   var altoVuelos=_tlAltoCarrilVuelos(llegadasConPista);
-  vuelosLabelHtml='<div class="grupo-tl-vuelos-label'+(window._tlMostrarLlegadas?'':' collapsed')+'" id="grupoTlVuelosLabel" style="height:'+altoVuelos+'px" onclick="toggleLlegadasTimeline()"><span class="chev">▾</span> ✈️ Llegadas</div>';
+  vuelosLabelHtml='<div class="grupo-tl-vuelos-label'+(window._tlMostrarLlegadas?'':' collapsed')+'" id="grupoTlVuelosLabel" style="height:'+altoVuelos+'px" onclick="toggleLlegadasTimeline()"><span class="chev">▾</span> ✈️ Llegadas · '+(liveProfile==='pax'?'PAX':'Rampa')+'</div>';
   vuelosRowHtml='<div class="grupo-tl-vuelos-row" id="grupoTlVuelosRow" style="width:'+GRID_W+'px;height:'+altoVuelos+'px">'+vuelosRowHtml+'</div>';
 
   var headNamesHtml='<div class="grupo-tl-spacer"></div>'+vuelosLabelHtml;
@@ -10805,8 +10863,8 @@ setInterval(function(){
   if(!window._grupoVistaHoras)return;
   var tl=document.getElementById('grupo-timeline');
   if(tl&&tl.classList.contains('open')){
-    if(typeof _liveEnsureFresh==='function')_liveEnsureFresh(90000);
-    renderCompanerosTimeline(window._grupoOffsetDias||0,false);
+    var panel=document.getElementById('calc-panel');
+    if(panel&&panel.classList.contains('show'))renderCompanerosTimeline(window._grupoOffsetDias||0,false);
   }
 },120000);
 
