@@ -1,0 +1,51 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const html=fs.readFileSync(require('node:path').join(__dirname,'../index.html'),'utf8');
+const MONTHS=['ENERO','FEBRERO','MARZO','ABRIL','MAYO','JUNIO','JULIO','AGOSTO','SEPTIEMBRE','OCTUBRE','NOVIEMBRE','DICIEMBRE'];
+const shift=(e1='05:00',s1='13:00',tipo='trabajado')=>({tipo,e1,s1,total:8});
+const oldV={...shift('06:00','14:00','vacaciones'),vacOriginYear:2026};
+const holiday=shift('07:00','15:00','festivo');
+const vacation=shift('08:00','16:00','vacaciones');
+let count=0;
+function eq(a,b,label){assert.equal(a,b,label);count++;}
+const opStart=html.indexOf('  // La fecha determina el ejercicio:');
+const opHelpers=html.slice(opStart,html.indexOf('  var card=g("op-turno-card");',opStart));
+const restStart=html.indexOf('  var _isFreeDay=false;');
+const restEnd=html.indexOf('  // Recalcular el alto disponible AHORA',restStart);
+assert(opStart>0&&restStart>0&&restEnd>restStart);
+const twStart=html.indexOf('  var _MONTHS=',html.indexOf('// TURNO WIDGET'));
+const twEnd=html.indexOf('  // ── Popup mañana',twStart);
+assert(twStart>0&&twEnd>twStart);
+function fixture(date,years){
+  const fixed=new Date(date);class FakeDate extends Date{constructor(...a){super(...(a.length?a:[fixed.getTime()]))}static now(){return fixed.getTime();}}
+  const elements={},get=id=>elements[id]??(elements[id]={style:{},textContent:'',innerHTML:'',classList:{add(){},remove(){},toggle(){}}});
+  const read=k=>JSON.stringify(years[+k.split('_').at(-1)]||{});
+  const ctx=vm.createContext({Date:FakeDate,document:{getElementById:get},CTAStorage:{getItem:read},window:{},MESES:MONTHS,fmtT:m=>m+'m',_opDiaConHLParcial:d=>d,toM:t=>t?+t.split(':')[0]*60+ +t.split(':')[1]:null,g:get,console});
+  vm.runInContext('function op(){var now=new Date(), nowMin=now.getHours()*60+now.getMinutes();var ue=JSON.parse(CTAStorage.getItem("cta_ed_"+now.getFullYear()));var d=(ue[MESES[now.getMonth()]]||{})[now.getDate()];'+opHelpers+'var card=g("op-turno-card");'+html.slice(restStart,restEnd)+'};op();',ctx);
+  vm.runInContext('(function(){'+html.slice(twStart,twEnd)+';renderWidget();})();',ctx);
+  return get;
+}
+const years={2026:{ENERO:{1:shift('01:00'),2:shift('02:00')},DICIEMBRE:{28:shift(),29:{tipo:'libre'},30:holiday,31:vacation}},2027:{ENERO:{1:holiday,2:oldV,3:oldV,4:oldV,5:oldV,6:oldV,7:oldV,8:oldV,9:oldV,10:oldV,11:oldV,12:oldV,13:oldV,14:shift('10:00','18:00')}}};
+let g=fixture('2026-12-29T18:00:00',years);
+eq(g('op-tc-sub').textContent,'Próximo turno: Jueves 14','usa enero del año 2027, no el de 2026');
+eq(g('op-tc-shift').textContent,'10:00 → 18:00','muestra el horario trabajado real');
+eq(g('op-tc-times').innerHTML.includes('15 días'),true,'días completos');
+eq(g('op-tc-times').innerHTML.includes('16h'),true,'horas restantes');
+eq(g('op-tc-pct').textContent,'93%','porcentaje hasta el turno real');
+eq(g('op-tc-bar').style.width,'93%','barra coherente');
+eq(g('tw-subtipo').textContent,'Próximo turno Jueves 14 · 10:00','barra inferior antigua no selecciona V');
+g=fixture('2027-01-03T08:00:00',years);
+eq(g('op-tc-sub').textContent,'Próximo turno: Jueves 14','vacaciones anteriores hoy: descanso');
+eq(g('op-tc-times').innerHTML.includes('11 días'),true,'no se cuenta hasta la próxima V');
+eq(g('op-tc-pct').textContent,'66%','porcentaje toma última jornada de diciembre');
+eq(g('tw-subtipo').textContent,'Próximo turno Jueves 14 · 10:00','barra antigua durante V');
+g=fixture('2026-12-28T18:00:00',years);
+eq(g('op-tc-sub').textContent,'Próximo turno: Jueves 14','tras finalizar jornada también cruza año');
+eq(g('op-tc-shift').textContent,'10:00 → 18:00','horario real tras finalizar');
+g=fixture('2027-01-03T08:00:00',{2027:{ENERO:{3:oldV,4:holiday,5:vacation,6:shift('05:00','13:00','baja'),7:shift('05:00','13:00','hl'),8:{tipo:'vacaciones_anterior',e1:'07:00',s1:'15:00'}}}});
+eq(g('op-tc-sub').textContent,'','sin siguiente turno real no inventa uno');
+eq(g('op-tc-shift').textContent,'','horario limpio cuando no hay turno');
+eq(g('op-tc-bar').style.width,'0%','barra vacía sin turno');
+eq(g('op-tc-pct').textContent,'','sin porcentaje ficticio');
+console.log(count+' comprobaciones de jornada correctas');

@@ -5187,6 +5187,23 @@ function initGoogleWhenReady(intentos){
     return m?m[day]||null:null;
   }
 
+  function isShiftDay(day){
+    return !!(day&&day.e1&&day.s1&&['trabajado','curso'].indexOf(String(day.tipo||'').toLowerCase())>=0);
+  }
+  function nextRealShift(now){
+    for(var i=1;i<=90;i++){
+      var date=new Date(now.getFullYear(),now.getMonth(),now.getDate()+i);
+      var day=getDay(date.getFullYear(),date.getMonth(),date.getDate());
+      if(isShiftDay(day)){
+        var minute=toMin(day.e1);
+        if(minute!==null&&isFinite(minute))return {day:day,date:date,minutes:i*1440+minute-now.getHours()*60-now.getMinutes()};
+      }
+    }
+    return null;
+  }
+  function shiftLabel(next){
+    return next?['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'][next.date.getDay()]+' '+next.date.getDate()+' · '+next.day.e1:'';
+  }
   function renderBar(pct,color){
     var el=document.getElementById('tw-bar');
     if(el){el.style.width=pct+'%';el.style.background=color;}
@@ -5201,21 +5218,19 @@ function initGoogleWhenReady(intentos){
     if(twSubBase)twSubBase.classList.remove('trabajando-activo');
 
     // Festivo/HL/vacaciones → rest countdown
-    var _restTipos=['festivo','hl','hlp','vacaciones'];
+    var _restTipos=['libre','dl','descanso','festivo','hl','hlp','vacaciones','vacaciones_anterior','baja','rm','permiso','h6','hfun','bp','nh','excedencia'];
     if(_restTipos.indexOf(d?d.tipo:'')>=0){
       if(bar)bar.style.display='block';if(nav)nav.style.display='none';
       var twT_=document.getElementById('tw-times');
       twT_.style.fontSize='22px';twT_.style.fontWeight='800';twT_.style.letterSpacing='0';twT_.style.color='#22c55e';
       document.getElementById('tw-ico').textContent='😴';document.getElementById('tw-ico').style.background='rgba(34,197,94,.08)';
       document.getElementById('tw-lbl').textContent='DESCANSO HASTA EL PRÓXIMO TURNO';
-      var now_=new Date(),nowMin_=now_.getHours()*60+now_.getMinutes();
-      var nDay_=getDay(now_.getFullYear(),now_.getMonth(),now_.getDate()+1);
-      var nE1_=nDay_&&nDay_.e1?toMin(nDay_.e1):null;
-      var mUnt_=nE1_!==null?(nE1_+1440-nowMin_)%1440:null;
+      var now_=new Date(),next_=nextRealShift(now_);
+      var mUnt_=next_?next_.minutes:null;
       if(mUnt_!==null){
         var _rd=Math.floor(mUnt_/1440),_rh=Math.floor((mUnt_%1440)/60),_rm=mUnt_%60;
         twT_.innerHTML=(_rd>0?_rd+(_rd===1?' día ':' días '):'')+(_rh>0?_rh+'<span style="font-size:14px;font-weight:600;opacity:.8">h</span> ':'')+(_rm>0?_rm+'<span style="font-size:14px;font-weight:600;opacity:.8">m</span>':'');
-        document.getElementById('tw-subtipo').textContent='Próximo turno '+(nDay_&&nDay_.e1?nDay_.e1:'mañana');
+        document.getElementById('tw-subtipo').textContent='Próximo turno '+shiftLabel(next_);
       } else {twT_.textContent='💤';document.getElementById('tw-subtipo').textContent='Día de descanso';}
       document.getElementById('tw-pct').textContent='💤';document.getElementById('tw-pct').style.color='#22c55e';document.getElementById('tw-pct').style.fontSize='22px';
       document.getElementById('tw-remain').textContent='Descansando';document.getElementById('tw-remain').style.color='#22c55e';
@@ -5256,10 +5271,9 @@ function initGoogleWhenReady(intentos){
     var minsSinceEnd=isFinished?(nowMin>=shiftEnd?nowMin-shiftEnd:nowMin+1440-shiftEnd):0;
 
     // ─── Get next shift ─────────────────────────────────
-    var nextDay=getDay(now.getFullYear(),now.getMonth(),now.getDate()+1);
-    if(!nextDay||!nextDay.e1) nextDay=getDay(now.getFullYear(),now.getMonth()+1,1);
+    var nextShift=nextRealShift(now),nextDay=nextShift?nextShift.day:null;
     var nextE1=nextDay&&nextDay.e1?toMin(nextDay.e1):null;
-    var minsUntilNext=nextE1!==null?(nextE1+1440-nowMin)%1440:null;
+    var minsUntilNext=nextShift?nextShift.minutes:null;
     var nextE2=nextDay&&nextDay.e2?toMin(nextDay.e2):null;
     var nextS2=nextDay&&nextDay.s2?toMin(nextDay.s2):null;
     var nextS1=nextDay&&nextDay.s1?toMin(nextDay.s1):null;
@@ -5381,7 +5395,7 @@ function initGoogleWhenReady(intentos){
         document.getElementById('tw-times').innerHTML=restStr;
         document.getElementById('tw-times').style.fontSize='22px';
         document.getElementById('tw-times').style.letterSpacing='0';
-        document.getElementById('tw-subtipo').textContent='Próximo turno '+(nextDay&&nextDay.e1?nextDay.e1:'mañana');
+        document.getElementById('tw-subtipo').textContent='Próximo turno '+shiftLabel(nextShift);
         var _rlbl=(_rd>0?_rd+(_rd===1?' día ':' días '):'')+(_rh>0?_rh+'h ':'')+(_rm>0?_rm+'m':'')+' restantes';
         document.getElementById('tw-bar-lbl').textContent=_rlbl;
         renderBar(restPct,'rgba(34,197,94,.45)');
@@ -11243,6 +11257,19 @@ window.renderOperativa=function(){
     out.total=(_hm1+_hm2)/60;
     return out;
   }
+  // La fecha determina el ejercicio: diciembre nunca consulta enero del año anterior.
+  var _opJornadaYears={};_opJornadaYears[now.getFullYear()]=ue;
+  function _opDayByDate(date){
+    var year=date.getFullYear();
+    if(!Object.prototype.hasOwnProperty.call(_opJornadaYears,year)){
+      try{_opJornadaYears[year]=JSON.parse(CTAStorage.getItem('cta_ed_'+year)||'{}')||{};}
+      catch(e){_opJornadaYears[year]={};}
+    }
+    return _opDiaConHLParcial((_opJornadaYears[year][MESES[date.getMonth()]]||{})[date.getDate()]);
+  }
+  function _opIsActualShift(day){
+    return !!(day&&day.e1&&day.s1&&['trabajado','curso'].indexOf(String(day.tipo||'').toLowerCase())>=0);
+  }
   d=_opDiaConHLParcial(d);
   var card=g("op-turno-card");
   // ─ Resumen Operativo ─────────────────────────────────────
@@ -11949,18 +11976,17 @@ window.renderOperativa=function(){
 
   var _isFreeDay=false;
   // Libre, Festivo, HL/HLP y Vacaciones se pintan como descanso en Mi jornada.
-  if(!d||!d.tipo||d.tipo==="libre"||(!d.e1&&["festivo","hl","hlp","vacaciones"].indexOf(d.tipo)<0)||["festivo","hl","hlp","vacaciones"].indexOf(d.tipo)>=0){
+  if(!_opIsActualShift(d)){
     _isFreeDay=true;
     card.classList.add("state-rest");
     if(g("op-tc-lbl"))g("op-tc-lbl").textContent="Descanso";
-    // Find next shift (up to 30 days)
+    // Buscar el próximo turno real (hasta 90 días, incluido el cambio de año).
     var nxtMinF=null,nxtStrF="",nxtDaysF=0;
-    var ANXTF=["trabajado","h6","baja","rm","curso"]; // HL/HLP se tratan como libre: descanso, no próximo turno
     var _DIAS=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
-    for(var ddF=1;ddF<=30;ddF++){
+    for(var ddF=1;ddF<=90;ddF++){
       var nDF=new Date(now.getFullYear(),now.getMonth(),now.getDate()+ddF);
-      var nMdF=_opDiaConHLParcial((ue[MESES[nDF.getMonth()]]||{})[nDF.getDate()]);
-      if(nMdF&&nMdF.e1&&nMdF.tipo&&ANXTF.indexOf(nMdF.tipo)>=0){nxtMinF=toM(nMdF.e1);nxtStrF=_DIAS[nDF.getDay()]+' '+nDF.getDate()+'  ·  '+nMdF.e1+(nMdF.s1?' → '+nMdF.s1:'')+(nMdF.e2&&nMdF.s2?'  ·  '+nMdF.e2+' → '+nMdF.s2:'');nxtDaysF=ddF;break;}
+      var nMdF=_opDayByDate(nDF);
+      if(_opIsActualShift(nMdF)){nxtMinF=toM(nMdF.e1);nxtStrF=_DIAS[nDF.getDay()]+' '+nDF.getDate()+'  ·  '+nMdF.e1+(nMdF.s1?' → '+nMdF.s1:'')+(nMdF.e2&&nMdF.s2?'  ·  '+nMdF.e2+' → '+nMdF.s2:'');nxtDaysF=ddF;break;}
     }
     var restMF=nxtMinF!==null?(nxtDaysF*1440+nxtMinF-nowMin):null;
     function fmtRestF(m){
@@ -11983,10 +12009,10 @@ window.renderOperativa=function(){
     if(g("op-tc-shift"))g("op-tc-shift").style.color=nxtStrF?"var(--white)":"";
     // % remaining: look back to find when last shift ended
     var lastShiftEnd=null;
-    for(var ddB=1;ddB<=30;ddB++){
+    for(var ddB=1;ddB<=90;ddB++){
       var pDB=new Date(now.getFullYear(),now.getMonth(),now.getDate()-ddB);
-      var pMdB=_opDiaConHLParcial((ue[MESES[pDB.getMonth()]]||{})[pDB.getDate()]);
-      if(pMdB&&pMdB.e1&&pMdB.tipo&&ANXTF.indexOf(pMdB.tipo)>=0){
+      var pMdB=_opDayByDate(pDB);
+      if(_opIsActualShift(pMdB)){
         var lastS=pMdB.s2?toM(pMdB.s2):toM(pMdB.s1);
         if(lastS!==null)lastShiftEnd=ddB*1440-lastS+nowMin; // minutes elapsed since last shift ended
         break;
@@ -12054,11 +12080,10 @@ window.renderOperativa=function(){
   } else if(isDone){
     card.classList.add("state-rest");
     var nxtMin=null,nxtStr="",nxtDays=0;
-    var ANXT=["trabajado","h6","baja","rm","curso"]; // HL/HLP se tratan como libre: descanso, no próximo turno
-    for(var dd2=1;dd2<=30;dd2++){
+    for(var dd2=1;dd2<=90;dd2++){
       var nD=new Date(now.getFullYear(),now.getMonth(),now.getDate()+dd2);
-      var nMd=_opDiaConHLParcial((ue[MESES[nD.getMonth()]]||{})[nD.getDate()]);
-      if(nMd&&nMd.e1&&nMd.tipo&&ANXT.indexOf(nMd.tipo)>=0){var _D2=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];nxtMin=toM(nMd.e1);nxtStr=_D2[nD.getDay()]+' '+nD.getDate()+'  ·  '+nMd.e1+(nMd.s1?' → '+nMd.s1:'')+(nMd.e2&&nMd.s2?'  ·  '+nMd.e2+' → '+nMd.s2:'');nxtDays=dd2;break;}
+      var nMd=_opDayByDate(nD);
+      if(_opIsActualShift(nMd)){var _D2=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];nxtMin=toM(nMd.e1);nxtStr=_D2[nD.getDay()]+' '+nD.getDate()+'  ·  '+nMd.e1+(nMd.s1?' → '+nMd.s1:'')+(nMd.e2&&nMd.s2?'  ·  '+nMd.e2+' → '+nMd.s2:'');nxtDays=dd2;break;}
     }
     // Calculate total minutes remaining (including full days)
     var restM=nxtMin!==null?(nxtDays*1440+nxtMin-nowMin):null;
@@ -12082,13 +12107,13 @@ window.renderOperativa=function(){
     if(g("op-tc-times"))g("op-tc-times").innerHTML=cntHtml;
     var _D2=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
     if(g("op-tc-sub"))g("op-tc-sub").textContent=nxtStr?("Próximo turno: "+_D2[nD.getDay()]+" "+nD.getDate()):"";
-    var _shiftHours=nMd?(nMd.e1+(nMd.s1?" → "+nMd.s1:"")+(nMd.e2&&nMd.s2?"  ·  "+nMd.e2+" → "+nMd.s2:"")):"";
+    var _shiftHours=nxtStr&&nMd?(nMd.e1+(nMd.s1?" → "+nMd.s1:"")+(nMd.e2&&nMd.s2?"  ·  "+nMd.e2+" → "+nMd.s2:"")):"";
     if(g("op-tc-shift")){g("op-tc-shift").textContent=_shiftHours;g("op-tc-shift").style.color=_shiftHours?"var(--white)":"";}
     // % of rest REMAINING (what's left to enjoy)
     var restElapsed=nowMin-shEnd;if(restElapsed<0)restElapsed+=1440;
     var totalRest=(restElapsed+(restM||0));
     var restRemPct=totalRest>0?Math.round((restM||0)/totalRest*100):0;
-    if(g("op-tc-pct"))g("op-tc-pct").textContent=restRemPct+"%";
+    if(g("op-tc-pct"))g("op-tc-pct").textContent=restM!==null?restRemPct+"%":"";
     if(g("op-tc-rem"))g("op-tc-rem").textContent="";
     if(g("op-tc-bar"))g("op-tc-bar").style.width=restRemPct+"%";
   } else if(notYet){
