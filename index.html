@@ -10424,7 +10424,7 @@ var _CIUDADES_PREF={'Londres':'LGW'};
 // nombre "canónico" guardado en CIUDADES (sin acento, en inglés, erratas
 // conocidas...). Esto solo afecta a cómo se reconoce el código de origen
 // aquí; CIUDADES sigue mostrando siempre "Tánger" en el resto de la app.
-var _CIUDADES_ALIAS={'Tanger':'TNG','Targer':'TNG','Tangier':'TNG','Tenerife':'TFN','Dublin':'DUB'};
+var _CIUDADES_ALIAS={'Tanger':'TNG','Targer':'TNG','Tangier':'TNG','Tenerife':'TFN','Dublin':'DUB','Palma de Mallorca':'PMI','Palma Mallorca':'PMI','Mallorca':'PMI','PALM':'PMI'};
 var _CIUDADES_INVERSO=(function(){
   var map={};
   Object.keys(CIUDADES).forEach(function(code){
@@ -10438,6 +10438,8 @@ var _CIUDADES_INVERSO=(function(){
 function _tlOrigenCorto(origenStr){
   origenStr=String(origenStr||'').trim();
   if(!origenStr)return'---';
+  // Palma puede llegar con el nombre completo o con el antiguo texto abreviado.
+  if(/^(?:palma(?:\s+(?:de\s+)?mallorca)?|palm|mallorca|pmi)(?:\s*\(pmi\))?$/i.test(origenStr))return'PMI';
   // 1) Coincidencia exacta por nombre de ciudad — es el formato real que llega
   if(_CIUDADES_INVERSO[origenStr])return _CIUDADES_INVERSO[origenStr];
   // 2) Por si vinera con guion tipo "Ciudad-COD" o "COD-Ciudad"

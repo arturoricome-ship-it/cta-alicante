@@ -6,7 +6,7 @@ function eq(a,b,label){assert.deepEqual(a,b,label);count++;}
 const json=x=>JSON.parse(JSON.stringify(x));
 const f=(numero,horaProg,esManana=false,estadoClass='e-scheduled',origen='Madrid',destino='Madrid')=>({numero,horaProg,esManana,estadoClass,origen,destino});
 const rampa={lle:[f('VY1304','10:00',false,'e-scheduled','Barcelona')],sal:[f('VY1305','06:00')]};
-const pax={lle:[...rampa.lle,f('IB1001','12:00'),f('EI574','23:45',false,'e-scheduled','Dublin'),f('BA123','12:00',false,'e-cancelled'),f('IB1003','09:00',true)],sal:[...rampa.sal,f('IB1002','07:00'),f('EI575','09:00')]};
+const pax={lle:[...rampa.lle,f('IB1001','12:00',false,'e-scheduled','Palma de Mallorca'),f('EI574','23:45',false,'e-scheduled','Dublin'),f('BA123','12:00',false,'e-cancelled'),f('IB1003','09:00',true)],sal:[...rampa.sal,f('IB1002','07:00',false,'e-scheduled','Madrid','PALM'),f('EI575','09:00')]};
 let now=new Date('2026-12-29T11:00:00+01:00').getTime();
 class FakeDate extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
 const cache=new Map([['cta_live_timeline_cache_v2',JSON.stringify({baseDate:'2026-12-29',...rampa})]]);
@@ -46,6 +46,14 @@ el('calc-panel').classList.add('show');
   eq(view().includes('IB1001'),true,'llegada Iberia aparece en la vista real');
   eq(view().includes('EI574'),true,'Aer Lingus aparece en la vista real');
   eq(view().includes('DUB'),true,'Dublin se muestra como DUB');
+  eq(ctx._tlLlegadasDelDia(0).find(v=>v.numero==='IB1001').cod,'PMI','llegada Palma usa PMI');
+  eq(ctx._tlSalidasTempranasDelDia(0).find(v=>v.numero==='IB1002').cod,'PMI','salida Palma usa PMI');
+  eq(view().includes('PMI'),true,'PMI en el timeline real');
+  eq(view().includes('>PALM<'),false,'no muestra PALM abreviado');
+  for(const name of ['Palma','Palma de Mallorca','PALMA DE MALLORCA','Palma Mallorca','PALM','Mallorca','pmi','Palma de Mallorca (PMI)','Palma de Mallorca - PMI'])eq(ctx._tlOrigenCorto(name),'PMI',name);
+  eq(ctx._tlOrigenCorto('Dublin'),'DUB','alias anterior conservado');
+  eq(ctx._tlOrigenCorto('Barcelona'),'BCN','otras ciudades intactas');
+
   eq(view().includes('VY1304'),true,'Vueling también figura en PAX');
   eq(view().includes('IB1002'),true,'salida temprana PAX');
   eq(view().includes('EI575'),false,'mantiene regla salidas tempranas');
@@ -56,7 +64,7 @@ el('calc-panel').classList.add('show');
   eq(json(ctx.liveTimelineData),rampa,'historial Rampa intacto');
   await ctx._tlCargarPerfil();
   eq(requests.length,2,'sin recarga inmediata ni bucle');
-  now+=181000;payload={lle:[f('IB1001','12:00',false,'e-delayed')],sal:[]};
+  now+=181000;payload={lle:[f('IB1001','12:00',false,'e-delayed','Palma de Mallorca')],sal:[]};
   await ctx._tlCargarPerfil();
   eq(view().includes('EI574'),true,'mantiene llegadas ya conocidas del día');
   eq(ctx.livePaxTimelineData.lle.find(x=>x.numero==='IB1001').estadoClass,'e-delayed','actualiza vuelo en histórico');
