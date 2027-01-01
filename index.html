@@ -162,7 +162,7 @@
 </script>
 <script id="cta-build-guard">
 (function(){
-  var BUILD="20270101-companeros-privados-v1";
+  var BUILD="20270101-companeros-privados-v2";
   try{
     var u=new URL(location.href);
     if((location.protocol==="https:"||location.protocol==="http:") &&
@@ -18815,7 +18815,7 @@ body:has(#login-screen[style*="display: flex"]) #bottom-nav{
    var digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(email))),function(b){return b.toString(16).padStart(2,'0');}).join('');
    if(digest!=='8192456b279f3e23e9058d7cace26d9d45a9309ca21b8b3d5a28b99329b10312'||email!==activeEmail()){if(email===activeEmail())rejectedEmail=email;return;}
    ownerEmail=email;
-   loading=true;var sc=document.createElement('script');sc.src='/cta-pdf-20270101-v1/cta-owner-companeros-v1.js?v=1';
+   loading=true;var sc=document.createElement('script');sc.src='/cta-pdf-20270101-v1/cta-owner-companeros-v2.js?v=2';
    sc.onload=function(){loaded=!!window._ctaOwnerViewMounted;loading=false;};sc.onerror=function(){loading=false;retryAfter=Date.now()+15000;sc.remove();};document.head.appendChild(sc);
   }catch(e){console.warn('Vista privada no disponible');}finally{checking=false;}
  }
